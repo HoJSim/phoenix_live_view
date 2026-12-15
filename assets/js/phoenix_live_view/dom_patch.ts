@@ -62,6 +62,7 @@ export default class DOMPatch {
   private afterTransitionsDiscardedCallbacks: AfterTransitionsDiscardedCallback[];
   private withChildren: boolean;
   private undoRef: number | null;
+  private keyObserver?: MutationObserver;
 
   constructor(
     view: View,
@@ -422,6 +423,7 @@ export default class DOMPatch {
           // We keep a reference to the cloned tree in the element's private data, and
           // on ack (view.undoRefs), we morph the cloned tree with the true fromEl in the DOM to
           // apply any changes that happened while the element was locked.
+          const liveFromEl = fromEl;
           fromEl = this.maybeCloneLockedElement(fromEl, isFocusedFormEl);
 
           // nested view handling
@@ -482,8 +484,13 @@ export default class DOMPatch {
 
             DOM.syncAttrsToProps(toEl);
             DOM.applyStickyOperations(toEl);
-            this.trackBeforeUpdated(fromEl, toEl);
-            return fromEl;
+
+            const reindex = this.trackBeforeMorph(
+              fromEl,
+              toEl,
+              fromEl !== liveFromEl,
+            );
+            return reindex ? fromEl : true;
           }
         },
       };
@@ -615,6 +622,44 @@ export default class DOMPatch {
       );
     }
     return true;
+  }
+
+  // Returning an element makes morphdom index its descendants again. A locked
+  // clone needs its own index, but the live tree was indexed at patch start.
+  private trackBeforeMorph(
+    fromEl: Element,
+    toEl: Element,
+    isClone: boolean,
+  ): boolean {
+    if (
+      isClone ||
+      (!this.liveSocket.domCallbacks.onBeforeElUpdated &&
+        !this.view.getHook(fromEl))
+    ) {
+      this.trackBeforeUpdated(fromEl, toEl);
+      return isClone;
+    }
+
+    // A leaf only needs indexing if the callback added children.
+    if (!fromEl.firstElementChild) {
+      this.trackBeforeUpdated(fromEl, toEl);
+      return fromEl.firstElementChild !== null;
+    }
+
+    // Both beforeUpdate and destroyed can change descendant keys. Read the
+    // mutations synchronously, before morphdom starts matching children.
+    const observer = (this.keyObserver ??= new MutationObserver(() => {}));
+    observer.observe(fromEl, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["id", PHX_MAGIC_ID],
+    });
+    try {
+      this.trackBeforeUpdated(fromEl, toEl);
+      return observer.takeRecords().length > 0;
+    } finally {
+      observer.disconnect();
+    }
   }
 
   private trackBeforeUpdated(fromEl: Element, toEl: Element) {

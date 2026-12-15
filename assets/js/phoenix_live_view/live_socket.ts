@@ -308,7 +308,7 @@ export default class LiveSocket {
     onPatchStart: (container: HTMLElement) => void;
     onPatchEnd: (container: HTMLElement) => void;
     onNodeAdded: (node: Node) => void;
-    onBeforeElUpdated: (fromEl: Element, toEl: Element) => void;
+    onBeforeElUpdated?: (fromEl: Element, toEl: Element) => void;
   };
   private transitions: TransitionSet;
   /** @internal */
@@ -409,7 +409,6 @@ export default class LiveSocket {
         onPatchStart: closure(),
         onPatchEnd: closure(),
         onNodeAdded: closure(),
-        onBeforeElUpdated: closure(),
       },
       opts.dom || {},
     );
@@ -655,7 +654,7 @@ export default class LiveSocket {
 
   /** @internal */
   triggerDOM(kind, args) {
-    this.domCallbacks[kind](...args);
+    this.domCallbacks[kind]?.(...args);
   }
 
   /** @internal */
